@@ -25,7 +25,7 @@ select{font:inherit;font-size:15px;padding:10px 15px;border:1px solid #d5cedf;ba
 <label>Fach &nbsp; <select id="postTopic"></select></label>
 <label>Titel<input id="postTitle" maxlength="100" placeholder="z. B. Übungsaufgaben zu Skonto"></label>
 <label>Text<textarea id="postText" rows="4" maxlength="3000" placeholder="Stell eine Frage oder erkläre deinen Lösungsweg."></textarea></label>
-<label>Datei hinzufügen<input id="postFile" type="file" accept=".pdf,.png,.jpg,.jpeg"><small>PDF, PNG oder JPG bis 5 MB. Text allein reicht auch.</small></label>
+<label>Datei hinzufügen<input id="postFile" type="file" accept=".pdf,.png,.jpg,.jpeg"><small>PDF, PNG oder JPG bis 100 MB. Pro Konto sind 125 MB verfügbar. Lass den Tab beim Hochladen geöffnet.</small></label>
 <label><input id="anonPost" type="checkbox" checked> Anonym teilen</label>
 <label id="bylineLabel" hidden>Anzeigename<input id="byline" maxlength="60" placeholder="Dein Name" autocomplete="off"></label>
 <small>Freigeschaltete Mitglieder sehen deinen Beitrag sofort. Anonyme Beiträge bleiben intern deinem Konto zugeordnet. Prüfe Inhalt und Metadaten auf persönliche Angaben. Teile nur Material, das du weitergeben darfst.</small>
@@ -138,13 +138,13 @@ function drawPosts(){
  el(a,'h3',p.title);if(p.body)el(a,'p',p.body)
  if(p.ext){
  const download=btn(a,p.ext.toUpperCase()+' herunterladen · '+(p.bytes>1048576?(p.bytes/1048576).toFixed(1).replace('.',',')+' MB':Math.ceil(p.bytes/1024)+' KB'),async()=>{
- download.disabled=true
+ const caption=download.textContent;download.disabled=true
  try{
- const data=await api('/rest/v1/rpc/community_file',{item:p.id})
- if(!data||!token||!a.isConnected)throw Error()
- const link=document.createElement('a'),object=URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type:'application/octet-stream'}))
+ const blob=await readPost(p,t=>{download.textContent=t})
+ if(!token||!a.isConnected)throw Error()
+ const link=document.createElement('a'),object=URL.createObjectURL(blob)
  link.href=object;link.download='Athena-'+p.id+'.'+p.ext;link.click();setTimeout(()=>URL.revokeObjectURL(object),30000)
- }catch{el(a,'small','Download fehlgeschlagen. Aktualisiere die Beiträge.')}finally{download.disabled=false}
+ }catch{el(a,'small','Download fehlgeschlagen. Aktualisiere die Beiträge.')}finally{download.textContent=caption;download.disabled=false}
  },true)}
  if(p.mine||role==='manager'){
  const remove=btn(a,'Löschen',async()=>{
@@ -158,23 +158,65 @@ function drawPosts(){
 mine.onclick=()=>{mine.setAttribute('aria-pressed',String(mine.getAttribute('aria-pressed')!=='true'));drawPosts()}
 findPosts.oninput=filterPosts.onchange=drawPosts
 $('#refreshPosts').onclick=refreshBoard
+const PART=2097152, SINGLE=5242880, MAX_FILE=104857600
+function encodePart(blob){
+ return new Promise((resolve,reject)=>{let r=new FileReader();r.onerror=reject;r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob)})
+}
+async function transferPart(path,body){
+ for(let attempt=0;;attempt++){
+ if(!token)throw Error()
+ try{return await api('/rest/v1/rpc/community_'+path,body)}
+ catch(e){if(attempt>=2||e.status<500)throw e;await new Promise(r=>setTimeout(r,700*(attempt+1)))}
+ }
+}
+async function publishPost(file,meta,report){
+ if(!file||file.size<=SINGLE)return api('/rest/v1/rpc/community_add',{...meta,encoded:file?await encodePart(file):null})
+ if(file.size>MAX_FILE)return 'size'
+ report('Upload · 0 %')
+ const item=await api('/rest/v1/rpc/community_begin',{...meta,expected:file.size,encoded:await encodePart(file.slice(0,PART))})
+ if(!/^[a-f0-9-]{36}$/i.test(item))return item
+ let done=false
+ try{
+ for(let offset=PART;offset<file.size;offset+=PART){
+ report('Upload · '+Math.floor(offset*100/file.size)+' %')
+ const encoded=await encodePart(file.slice(offset,offset+PART))
+ const result=await transferPart('part',{item,n:offset/PART,encoded})
+ if(result!=='ok')return result
+ }
+ report('Upload abgeschlossen. Beitrag wird gespeichert …')
+ const result=await api('/rest/v1/rpc/community_finish',{item})
+ done=result==='ok';return result
+ }finally{if(!done&&token)await api('/rest/v1/rpc/community_cancel',{item}).catch(()=>{})}
+}
+async function readPost(p,report){
+ const parts=[],large=p.bytes>SINGLE
+ for(let n=0;n<(large?Math.ceil(p.bytes/PART):1);n++){
+ if(large)report('Download · '+Math.floor(n*PART*100/p.bytes)+' %')
+ const data=await transferPart(large?'read_part':'file',large?{item:p.id,n}:{item:p.id})
+ if(!data||!token)throw Error()
+ const raw=atob(data),bytes=new Uint8Array(raw.length)
+ if(bytes.length!==(large?Math.min(PART,p.bytes-n*PART):p.bytes))throw Error()
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+ parts.push(bytes)
+ }
+ return new Blob(parts,{type:'application/octet-stream'})
+}
 sharePost.onclick=async()=>{
  const file=postFile.files[0],heading=postTitle.value.trim(),description=postText.value.trim(),display_name=anonPost.checked?null:byline.value.trim(),topic=+postTopic.value
  const error=$('#postError'),fail=t=>{error.textContent=t}
  if(!heading)return fail('Bitte gib einen Titel ein.')
  if(!description&&!file)return fail('Schreibe etwas oder wähle eine Datei aus.')
  if(!anonPost.checked&&!display_name)return fail('Gib deinen Namen ein oder wähle „Anonym teilen“.')
- let extension=null,encoded=null
+ let extension=null
  if(file){
  extension=file.name.toLowerCase().split('.').pop();if(extension==='jpeg')extension='jpg'
- if(!['jpg','png','pdf'].includes(extension)||!file.size||file.size>5242880)return fail('Wähle eine PDF-, PNG- oder JPG-Datei bis 5 MB aus.')
+ if(!['jpg','png','pdf'].includes(extension)||!file.size||file.size>MAX_FILE)return fail('Wähle eine PDF-, PNG- oder JPG-Datei bis 100 MB aus.')
  }
  sharePost.disabled=$('#closePost').disabled=true;fail('Wird veröffentlicht …')
  try{
- if(file)encoded=await new Promise((resolve,reject)=>{let r=new FileReader();r.onerror=reject;r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(file)})
  if(!token||board.hidden)return
- let result=await api('/rest/v1/rpc/community_add',{topic,heading,description,display_name,extension,encoded})
- if(result!=='ok')return fail(({format:'Dateiinhalt und Dateityp passen nicht zusammen.',quota:'Dein Limit von 50 Beiträgen oder 25 MB ist erreicht.',full:'Der Community-Speicher ist voll.',blocked:'Dein Zugang ist nicht freigeschaltet.'})[result]||'Datei konnte nicht gespeichert werden.')
+ let result=await publishPost(file,{topic,heading,description,display_name,extension},fail)
+ if(result!=='ok')return fail(({size:'Maximal 100 MB pro Datei.',format:'Dateiinhalt und Dateityp passen nicht zusammen.',quota:'Dein Limit von 50 Beiträgen oder 125 MB ist erreicht.',full:'Der Community-Speicher ist voll.',blocked:'Dein Zugang ist nicht freigeschaltet.'})[result]||'Datei konnte nicht gespeichert werden.')
  if(board.hidden||!token)return
  compose(false);filterPosts.value=findPosts.value='';mine.setAttribute('aria-pressed','false');await refreshBoard()
  if(!statusLine.textContent)statusLine.textContent='Dein Beitrag wurde veröffentlicht.'
