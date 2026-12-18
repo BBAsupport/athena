@@ -132,7 +132,7 @@ function login(){
  mail.placeholder=administration?'Hinterlegte Adminadresse':'…@student.hs-rm.de';mail.value='';mail.focus()
  })
  let msg=message()
- let send=btn(gate,demo?'Testcode anzeigen':'Code per E-Mail anfordern',async()=>{
+ let send=btn(gate,demo?'Testcode anzeigen':'Anmeldelink anfordern',async()=>{
  const email=mail.value.trim().toLowerCase()
  if((!university.test(email)&&!administration)||!mail.checkValidity()){msg.textContent='Verwende deine Adresse mit der Endung @student.hs-rm.de.';return}
  if(!configured){msg.textContent='Der Mailversand ist noch nicht eingerichtet.';return}
@@ -144,22 +144,8 @@ function login(){
  el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Deine Adresse ist nur für die Zugangsverwaltung sichtbar. Die Freigabe bleibt bis zum Widerruf bestehen.')
 }
 function verify(email){
- heading('02   /   E-Mail bestätigen','Code eingeben',demo?demoHint:'Gib den Einmalcode für '+email+' ein. Prüfe auch den Spamordner.')
- let code=el(gate,'input','');code.setAttribute('aria-label','Einmalcode');code.placeholder='Einmalcode';code.inputMode='numeric';code.autocomplete='one-time-code';code.maxLength=10
- let msg=message()
- let submit=btn(gate,'Bestätigen',async()=>{
- if(!/^\d{6,10}$/.test(code.value.trim())){msg.textContent='Gib den vollständigen Zahlencode ein.';return}
- submit.disabled=back.disabled=true
- try{
- const auth=await api('/auth/v1/verify',{email,token:code.value.trim(),type:'email'})
- if(!auth.access_token)throw Error()
- token=auth.access_token
- clearTimeout(expiry);if(!demo)expiry=setTimeout(logout,Math.min(auth.expires_in||3600,3600)*1000)
- await enter()
- }catch{msg.textContent='Code falsch oder abgelaufen. Bitte erneut versuchen.';submit.disabled=back.disabled=false}
- },true)
- let back=btn(gate,'Adresse ändern oder neuen Code anfordern',login)
- code.onkeydown=e=>{if(e.key==='Enter')submit.click()};code.focus()
+ heading('02   /   E-Mail bestätigen','Öffne dein Postfach','Klicke in der E-Mail an '+email+' auf den Bestätigungslink. Athena öffnet sich im selben Browser wie der Link. Prüfe auch den Spamordner.')
+ btn(gate,'Zurück zur Anmeldung',login)
 }
 async function enter(){
  hideContent();heading('03   /   Zugang','Zugang wird geprüft …','')
@@ -182,6 +168,15 @@ async function manage(){
  $('#archive').hidden=true;gate.replaceChildren();panel.replaceChildren();panel.hidden=false;window.onhashchange=null
  el(panel,'h1','Zugänge verwalten')
  btn(panel,'Zum Archiv',enter);btn(panel,'Aktualisieren',manage);btn(panel,'Abmelden',logout)
+ let pick=el(panel,'input','');pick.type='file';pick.accept='.json';pick.setAttribute('aria-label','Athena-Archiv aktualisieren')
+ let feedback=el(panel,'p','')
+ btn(panel,'Archiv importieren',async()=>{
+ if(!pick.files.length){feedback.textContent='Wähle eine Athena-JSON-Datei aus.';return}
+ try{let batch=JSON.parse(await pick.files[0].text())
+ if(!Array.isArray(batch.lessons)||!Array.isArray(batch.decks))throw Error()
+ let n=await api('/rest/v1/rpc/athena_sync',{batch});feedback.textContent=n+' Mitschriften und '+batch.decks.length+' Decks übernommen.'
+ }catch{feedback.textContent='Import fehlgeschlagen. Prüfe Dateiformat und Sitzung.'}
+ })
  let msg=el(panel,'p','Anfragen werden geladen …');msg.setAttribute('role','status')
  try{
  const all=await api('/rest/v1/rpc/athena_requests',{})
@@ -209,7 +204,7 @@ async function logout(){
 }
 const admin=btn($('#tabs'),'Verwaltung',manage);admin.id='adminButton';admin.hidden=true
 $('#logout').onclick=logout
-const demo=false,url='https://lfewxssccjjzbbozqxvh.supabase.co',key='PUBLISHABLE_KEY'
+const demo=false,url='https://lfewxssccjjzbbozqxvh.supabase.co',key='sb_publishable_BK3RskU25xiT5q0645X96g_2vXesXiq'
 const configured=key.startsWith('sb_publishable_')&&!url.includes('PROJECT')
 async function api(path,body){
  let headers={apikey:key,'Content-Type':'application/json'}
@@ -219,4 +214,12 @@ async function api(path,body){
  return response.status===204?null:response.json()
 }
 
-if(configured)login();else heading('Athena · Lernbibliothek','Die Anmeldung wird eingerichtet','Mitschriften und Anki-Decks sind erst nach persönlicher Freigabe zugänglich.')</script></html>
+const callback=new URLSearchParams(location.hash.slice(1))
+if(callback.has('access_token')||callback.has('error')){
+ history.replaceState(null,'',location.pathname)
+ token=callback.get('access_token')||''
+ if(token&&callback.get('type')!=='recovery'){
+ expiry=setTimeout(logout,Math.min(Number(callback.get('expires_in'))||3600,3600)*1000)
+ enter()
+ }else{token='';login();el(gate,'p','Dieser Link ist ungültig oder abgelaufen. Bitte fordere einen neuen an.')}
+}else if(configured)login();else heading('Athena · Lernbibliothek','Die Anmeldung wird eingerichtet','Mitschriften und Anki-Decks sind erst nach persönlicher Freigabe zugänglich.')</script></html>
