@@ -253,11 +253,11 @@ function login(){
  pw.value='';token=auth.access_token
  clearTimeout(expiry);expiry=setTimeout(logout,Math.min(auth.expires_in||3600,3600)*1000)
  await enter()
- }catch(e){pw.value='';msg.textContent=e.status===429?'Zu viele Versuche. Bitte warte einige Minuten.':'Anmeldung fehlgeschlagen. Prüfe deine Daten oder nutze den Anmeldelink.'}
+ }catch(e){pw.value='';msg.textContent=e.status===429?'Zu viele Versuche. Bitte warte einige Minuten.':'Anmeldung fehlgeschlagen. Prüfe deine Daten oder nutze den Anmeldecode.'}
  finally{direct.disabled=send.disabled=mail.disabled=pw.disabled=false}
  },true)
  direct.hidden=true
- const hint=el(gate,'small','Beim ersten Mal oder wenn du dein Passwort vergessen hast, fordere einen Link an. Unter Verwaltung kannst du anschließend dein Athena-Passwort festlegen. Verwende hier kein Google-Passwort.')
+ const hint=el(gate,'small','Beim ersten Mal oder wenn du dein Passwort vergessen hast, fordere einen Code an. Unter Verwaltung kannst du anschließend dein Athena-Passwort festlegen. Verwende hier kein Google-Passwort.')
  hint.hidden=true
  pw.onkeydown=e=>{if(e.key==='Enter')direct.click()}
  if(!demo)btn(gate,'Verwaltungszugang',function(){
@@ -266,15 +266,15 @@ function login(){
  mail.placeholder=administration?'Hinterlegte Adminadresse':'…@student.hs-rm.de';mail.value='';mail.focus()
  })
  let msg=message()
- let send=btn(gate,demo?'Testcode anzeigen':'Anmeldelink anfordern',async()=>{
+ let send=btn(gate,demo?'Testcode anzeigen':'Anmeldecode anfordern',async()=>{
  const email=mail.value.trim().toLowerCase()
  if((!university.test(email)&&!administration)||!mail.checkValidity()){msg.textContent='Verwende deine Adresse mit der Endung @student.hs-rm.de.';return}
  if(!configured){msg.textContent='Der Mailversand ist noch nicht eingerichtet.';return}
- msg.textContent='Anmeldelink wird angefordert …';direct.disabled=send.disabled=mail.disabled=true
+ msg.textContent='Anmeldecode wird angefordert …';direct.disabled=send.disabled=mail.disabled=true
  try{await api('/auth/v1/otp',{email,create_user:true});verify(email)}
  catch(e){
  msg.textContent=e.code==='over_email_send_rate_limit'?'Das stündliche E-Mail-Limit von Athena ist erreicht. Warte bis zu einer Stunde, bevor du einen neuen Link anforderst.':
- e.status===429?'Zu viele Anfragen. Warte bitte einige Minuten und nutze nur den neuesten Link.':
+ e.status===429?'Zu viele Anfragen. Warte bitte einige Minuten und nutze nur den neuesten Code.':
  e.code==='email_address_not_authorized'?'Der Mailversand ist für diese Adresse noch nicht freigeschaltet. Bitte informiere die Verwaltung.':
  e.status>=500?'Athena konnte die Anmeldemail nicht versenden. Bitte informiere die Verwaltung.':
  !e.status?'Keine Verbindung zum Anmeldedienst. Bitte prüfe deine Internetverbindung.':
@@ -284,8 +284,24 @@ function login(){
  el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Deine Adresse ist nur für die Zugangsverwaltung sichtbar. Die Freigabe bleibt bis zum Widerruf bestehen.')
 }
 function verify(email){
- heading('02   /   E-Mail bestätigen','Öffne dein Postfach','Klicke in der E-Mail an '+email+' auf den Bestätigungslink. Athena öffnet sich im selben Browser wie der Link. Prüfe auch den Spamordner.')
- btn(gate,'Zurück zur Anmeldung',login)
+ heading('02   /   E-Mail bestätigen','Code eingeben','Wir haben einen Einmalcode an '+email+' angefordert. Lass diesen Tab offen und gib hier den neuesten Code ein. Prüfe auch den Spamordner.')
+ const code=el(el(gate,'label','Einmalcode'),'input','')
+ code.type='text';code.inputMode='numeric';code.autocomplete='one-time-code';code.maxLength=16;code.placeholder='Code aus der E-Mail'
+ const msg=message()
+ const submit=btn(gate,'Anmelden',async()=>{
+ const digits=code.value.replace(/\s/g,'')
+ if(!/^\d{6,10}$/.test(digits)){msg.textContent='Gib den vollständigen Zahlencode ein.';return}
+ submit.disabled=back.disabled=code.disabled=true;msg.textContent='Code wird geprüft …'
+ try{
+ const auth=await api('/auth/v1/verify',{email,token:digits,type:'email'})
+ if(!auth.access_token)throw Error()
+ code.value='';token=auth.access_token
+ clearTimeout(expiry);expiry=setTimeout(logout,Math.min(auth.expires_in||3600,3600)*1000)
+ await enter()
+ }catch(e){msg.textContent=e.status===429?'Zu viele Versuche. Warte einige Minuten.':!e.status||e.status>=500?'Verbindung fehlgeschlagen. Versuche es erneut.':'Dieser Code ist falsch, abgelaufen oder bereits verwendet. Nutze den neuesten Code.';submit.disabled=back.disabled=code.disabled=false;code.focus()}
+ },true)
+ const back=btn(gate,'Zurück zur Anmeldung',login)
+ code.onkeydown=e=>{if(e.key==='Enter')submit.click()};code.focus()
 }
 async function enter(){
  hideContent();heading('03   /   Zugang','Zugang wird geprüft …','')
@@ -323,7 +339,7 @@ async function manage(){
  try{
  await api('/auth/v1/user',{password:first.value},'PUT')
  feedbackPw.textContent='Gespeichert. Du kannst dich jetzt über den Verwaltungszugang mit deinem Athena-Passwort anmelden.'
- }catch{feedbackPw.textContent='Speichern fehlgeschlagen. Melde dich über einen frischen Link an und wähle ein neues, sicheres Passwort.'}
+ }catch{feedbackPw.textContent='Speichern fehlgeschlagen. Melde dich mit einem neuen Code an und wähle ein neues, sicheres Passwort.'}
  finally{first.value=second.value='';savePw.disabled=false}
  },true)
  btn(panel,'Zum Archiv',enter);btn(panel,'Aktualisieren',manage);btn(panel,'Abmelden',logout)
@@ -383,5 +399,5 @@ if(callback.has('access_token')||callback.has('error')){
  if(token&&callback.get('type')!=='recovery'){
  expiry=setTimeout(logout,Math.min(Number(callback.get('expires_in'))||3600,3600)*1000)
  enter()
- }else{token='';login();el(gate,'p','Dieser Link ist ungültig oder abgelaufen. Bitte fordere einen neuen an.')}
+ }else{token='';login();el(gate,'p','Dieser Link ist nicht mehr gültig. Fordere einen Einmalcode an und gib ihn hier ein.')}
 }else if(configured)login();else heading('Athena · Lernbibliothek','Die Anmeldung wird eingerichtet','Mitschriften und Anki-Decks sind erst nach persönlicher Freigabe zugänglich.')</script></html>
