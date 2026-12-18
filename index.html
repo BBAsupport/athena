@@ -25,7 +25,7 @@ select{font:inherit;font-size:15px;padding:10px 15px;border:1px solid #d5cedf;ba
 <label>Fach &nbsp; <select id="postTopic"></select></label>
 <label>Titel<input id="postTitle" maxlength="100" placeholder="z. B. Übungsaufgaben zu Skonto"></label>
 <label>Text<textarea id="postText" rows="4" maxlength="3000" placeholder="Stell eine Frage oder erkläre deinen Lösungsweg."></textarea></label>
-<label>Datei hinzufügen<input id="postFile" type="file" accept=".pdf,.png,.jpg,.jpeg"><small>PDF, PNG oder JPG bis 100 MB. Pro Konto sind 125 MB verfügbar. Lass den Tab beim Hochladen geöffnet.</small></label>
+<label>Datei hinzufügen<input id="postFile" type="file" accept=".pdf,.png,.jpg,.jpeg"><small>PDF, PNG oder JPG bis 100 MB. Für Dateien stehen pro Konto 1 GB und insgesamt bis zu 12 GB zur Verfügung. Athena speichert sie privat in Google Drive. Lass den Tab beim Hochladen geöffnet.</small></label>
 <label><input id="anonPost" type="checkbox" checked> Anonym teilen</label>
 <label id="bylineLabel" hidden>Anzeigename<input id="byline" maxlength="60" placeholder="Dein Name" autocomplete="off"></label>
 <small>Freigeschaltete Mitglieder sehen deinen Beitrag sofort. Anonyme Beiträge bleiben intern deinem Konto zugeordnet. Prüfe Inhalt und Metadaten auf persönliche Angaben. Teile nur Material, das du weitergeben darfst.</small>
@@ -120,7 +120,7 @@ anonPost.onchange=()=>{$('#bylineLabel').hidden=anonPost.checked;if(anonPost.che
 async function refreshBoard(){
  const id=++generation;statusLine.textContent='Beiträge werden geladen …'
  try{
- const rows=await api('/rest/v1/rpc/community_list',{})
+ const rows=await api('/rest/v1/rpc/community_feed',{})
  if(id!==generation||!token)return
  posts=rows;statusLine.textContent='';drawPosts()
  }catch{if(id===generation){posts=[];feed.replaceChildren();$('#postCount').textContent='';statusLine.textContent='Beiträge konnten nicht geladen werden. Melde dich bei Bedarf erneut an.'}}
@@ -150,7 +150,7 @@ function drawPosts(){
  const remove=btn(a,'Löschen',async()=>{
  if(!confirm('Beitrag „'+p.title+'“ samt Anhang endgültig löschen?'))return
  remove.disabled=true
- try{if(!await api('/rest/v1/rpc/community_remove',{item:p.id}))throw Error()
+ try{if(!await (p.cloud?driveCall('remove',{item:p.id}):api('/rest/v1/rpc/community_remove',{item:p.id})))throw Error()
  if(a.isConnected)await refreshBoard()}catch{remove.disabled=false;el(a,'small','Löschen fehlgeschlagen. Bitte aktualisieren.')}
  })}
  }
@@ -162,37 +162,36 @@ const PART=2097152, SINGLE=5242880, MAX_FILE=104857600
 function encodePart(blob){
  return new Promise((resolve,reject)=>{let r=new FileReader();r.onerror=reject;r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob)})
 }
-async function transferPart(path,body){
+function driveCall(action,body){return api('/functions/v1/athena-drive',{action,...body})}
+async function transferPart(path,body,cloud=false){
  for(let attempt=0;;attempt++){
  if(!token)throw Error()
- try{return await api('/rest/v1/rpc/community_'+path,body)}
+ try{return await (cloud?driveCall(path,body):api('/rest/v1/rpc/community_'+path,body))}
  catch(e){if(attempt>=2||e.status<500)throw e;await new Promise(r=>setTimeout(r,700*(attempt+1)))}
  }
 }
 async function publishPost(file,meta,report){
- if(!file||file.size<=SINGLE)return api('/rest/v1/rpc/community_add',{...meta,encoded:file?await encodePart(file):null})
+ if(!file)return api('/rest/v1/rpc/community_add',{...meta,encoded:null})
  if(file.size>MAX_FILE)return 'size'
  report('Upload · 0 %')
- const item=await api('/rest/v1/rpc/community_begin',{...meta,expected:file.size,encoded:await encodePart(file.slice(0,PART))})
+ const item=await driveCall('begin',{...meta,expected:file.size})
  if(!/^[a-f0-9-]{36}$/i.test(item))return item
  let done=false
  try{
- for(let offset=PART;offset<file.size;offset+=PART){
+ for(let offset=0;offset<file.size;offset+=PART){
  report('Upload · '+Math.floor(offset*100/file.size)+' %')
  const encoded=await encodePart(file.slice(offset,offset+PART))
- const result=await transferPart('part',{item,n:offset/PART,encoded})
+ const result=await transferPart('part',{item,n:offset/PART,encoded},true)
  if(result!=='ok')return result
  }
- report('Upload abgeschlossen. Beitrag wird gespeichert …')
- const result=await api('/rest/v1/rpc/community_finish',{item})
- done=result==='ok';return result
- }finally{if(!done&&token)await api('/rest/v1/rpc/community_cancel',{item}).catch(()=>{})}
+ done=true;return 'ok'
+ }finally{if(!done&&token)await driveCall('cancel',{item}).catch(()=>{})}
 }
 async function readPost(p,report){
- const parts=[],large=p.bytes>SINGLE
+ const parts=[],large=p.cloud||p.bytes>SINGLE
  for(let n=0;n<(large?Math.ceil(p.bytes/PART):1);n++){
  if(large)report('Download · '+Math.floor(n*PART*100/p.bytes)+' %')
- const data=await transferPart(large?'read_part':'file',large?{item:p.id,n}:{item:p.id})
+ const data=p.cloud?await transferPart('read',{item:p.id,n},true):await transferPart(large?'read_part':'file',large?{item:p.id,n}:{item:p.id})
  if(!data||!token)throw Error()
  const raw=atob(data),bytes=new Uint8Array(raw.length)
  if(bytes.length!==(large?Math.min(PART,p.bytes-n*PART):p.bytes))throw Error()
@@ -216,7 +215,7 @@ sharePost.onclick=async()=>{
  try{
  if(!token||board.hidden)return
  let result=await publishPost(file,{topic,heading,description,display_name,extension},fail)
- if(result!=='ok')return fail(({size:'Maximal 100 MB pro Datei.',format:'Dateiinhalt und Dateityp passen nicht zusammen.',quota:'Dein Limit von 50 Beiträgen oder 125 MB ist erreicht.',full:'Der Community-Speicher ist voll.',blocked:'Dein Zugang ist nicht freigeschaltet.'})[result]||'Datei konnte nicht gespeichert werden.')
+ if(result!=='ok')return fail(({size:'Maximal 100 MB pro Datei.',format:'Dateiinhalt und Dateityp passen nicht zusammen.',quota:'Dein Limit von 50 Beiträgen oder 1 GB für Dateien ist erreicht.',full:'Der Community-Speicher ist voll.',blocked:'Dein Zugang ist nicht freigeschaltet.'})[result]||'Datei konnte nicht gespeichert werden.')
  if(board.hidden||!token)return
  compose(false);filterPosts.value=findPosts.value='';mine.setAttribute('aria-pressed','false');await refreshBoard()
  if(!statusLine.textContent)statusLine.textContent='Dein Beitrag wurde veröffentlicht.'
