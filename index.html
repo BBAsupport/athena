@@ -250,9 +250,15 @@ function login(){
  const email=mail.value.trim().toLowerCase()
  if((!university.test(email)&&!administration)||!mail.checkValidity()){msg.textContent='Verwende deine Adresse mit der Endung @student.hs-rm.de.';return}
  if(!configured){msg.textContent='Der Mailversand ist noch nicht eingerichtet.';return}
- send.disabled=mail.disabled=true
+ msg.textContent='Anmeldelink wird angefordert …';send.disabled=mail.disabled=true
  try{await api('/auth/v1/otp',{email,create_user:true});verify(email)}
- catch{msg.textContent='Versand fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.';send.disabled=mail.disabled=false}
+ catch(e){
+ msg.textContent=e.code==='over_email_send_rate_limit'?'Das stündliche E-Mail-Limit von Athena ist erreicht. Warte bis zu einer Stunde, bevor du einen neuen Link anforderst.':
+ e.status===429?'Zu viele Anfragen. Warte bitte einige Minuten und nutze nur den neuesten Link.':
+ e.code==='email_address_not_authorized'?'Der Mailversand ist für diese Adresse noch nicht freigeschaltet. Bitte informiere die Verwaltung.':
+ e.status>=500?'Athena konnte die Anmeldemail nicht versenden. Bitte informiere die Verwaltung.':
+ !e.status?'Keine Verbindung zum Anmeldedienst. Bitte prüfe deine Internetverbindung.':
+ 'Versand fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.';send.disabled=mail.disabled=false}
  },true)
  mail.onkeydown=e=>{if(e.key==='Enter')send.click()}
  el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Deine Adresse ist nur für die Zugangsverwaltung sichtbar. Die Freigabe bleibt bis zum Widerruf bestehen.')
@@ -325,7 +331,10 @@ async function api(path,body){
  let headers={apikey:key,'Content-Type':'application/json'}
  if(token)headers.Authorization='Bearer '+token
  let response=await fetch(url+path,{method:body?'POST':'GET',headers,body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error'})
- if(!response.ok)throw Error()
+ if(!response.ok){
+ const detail=await response.json().catch(()=>({}))
+ throw Object.assign(new Error('Anfrage fehlgeschlagen'),{status:response.status,code:detail?.code||detail?.error_code})
+ }
  return response.status===204?null:response.json()
 }
 
