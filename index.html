@@ -241,8 +241,28 @@ function login(){
  mail.type='email';mail.autocomplete='email';mail.required=true;mail.placeholder='…@student.hs-rm.de'
  if(demo){mail.value=request.address;mail.readOnly=true}
  let administration=false
+ const pwLabel=el(gate,'label','Athena-Passwort'),pw=el(pwLabel,'input','')
+ pw.type='password';pw.autocomplete='current-password';pw.placeholder='Dein separates Athena-Passwort';pwLabel.hidden=true
+ const direct=btn(gate,'Mit Passwort anmelden',async()=>{
+ if(!administration||!mail.checkValidity()||!pw.value){msg.textContent='Gib deine Adminadresse und dein Athena-Passwort ein.';return}
+ direct.disabled=send.disabled=mail.disabled=pw.disabled=true
+ msg.textContent='Anmeldung läuft …'
+ try{
+ const auth=await api('/auth/v1/token?grant_type=password',{email:mail.value.trim().toLowerCase(),password:pw.value})
+ if(!auth.access_token)throw Error()
+ pw.value='';token=auth.access_token
+ clearTimeout(expiry);expiry=setTimeout(logout,Math.min(auth.expires_in||3600,3600)*1000)
+ await enter()
+ }catch(e){pw.value='';msg.textContent=e.status===429?'Zu viele Versuche. Bitte warte einige Minuten.':'Anmeldung fehlgeschlagen. Prüfe deine Daten oder nutze den Anmeldelink.'}
+ finally{direct.disabled=send.disabled=mail.disabled=pw.disabled=false}
+ },true)
+ direct.hidden=true
+ const hint=el(gate,'small','Beim ersten Mal oder wenn du dein Passwort vergessen hast, fordere einen Link an. Unter Verwaltung kannst du anschließend dein Athena-Passwort festlegen. Verwende hier kein Google-Passwort.')
+ hint.hidden=true
+ pw.onkeydown=e=>{if(e.key==='Enter')direct.click()}
  if(!demo)btn(gate,'Verwaltungszugang',function(){
- administration=!administration;this.textContent=administration?'Zur studentischen Anmeldung':'Verwaltungszugang'
+ if(send.disabled)return
+ administration=!administration;pw.value='';msg.textContent='';direct.hidden=pwLabel.hidden=hint.hidden=!administration;send.className=administration?'':'action';this.textContent=administration?'Zur studentischen Anmeldung':'Verwaltungszugang'
  mail.placeholder=administration?'Hinterlegte Adminadresse':'…@student.hs-rm.de';mail.value='';mail.focus()
  })
  let msg=message()
@@ -250,7 +270,7 @@ function login(){
  const email=mail.value.trim().toLowerCase()
  if((!university.test(email)&&!administration)||!mail.checkValidity()){msg.textContent='Verwende deine Adresse mit der Endung @student.hs-rm.de.';return}
  if(!configured){msg.textContent='Der Mailversand ist noch nicht eingerichtet.';return}
- msg.textContent='Anmeldelink wird angefordert …';send.disabled=mail.disabled=true
+ msg.textContent='Anmeldelink wird angefordert …';direct.disabled=send.disabled=mail.disabled=true
  try{await api('/auth/v1/otp',{email,create_user:true});verify(email)}
  catch(e){
  msg.textContent=e.code==='over_email_send_rate_limit'?'Das stündliche E-Mail-Limit von Athena ist erreicht. Warte bis zu einer Stunde, bevor du einen neuen Link anforderst.':
@@ -258,9 +278,9 @@ function login(){
  e.code==='email_address_not_authorized'?'Der Mailversand ist für diese Adresse noch nicht freigeschaltet. Bitte informiere die Verwaltung.':
  e.status>=500?'Athena konnte die Anmeldemail nicht versenden. Bitte informiere die Verwaltung.':
  !e.status?'Keine Verbindung zum Anmeldedienst. Bitte prüfe deine Internetverbindung.':
- 'Versand fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.';send.disabled=mail.disabled=false}
+ 'Versand fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.';direct.disabled=send.disabled=mail.disabled=false}
  },true)
- mail.onkeydown=e=>{if(e.key==='Enter')send.click()}
+ mail.onkeydown=e=>{if(e.key==='Enter'){if(administration)pw.focus();else send.click()}}
  el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Deine Adresse ist nur für die Zugangsverwaltung sichtbar. Die Freigabe bleibt bis zum Widerruf bestehen.')
 }
 function verify(email){
@@ -288,6 +308,24 @@ async function manage(){
  window.scrollTo(0,0)
  $('#archive').hidden=true;gate.replaceChildren();panel.replaceChildren();panel.hidden=false;window.onhashchange=null
  el(panel,'h1','Zugänge verwalten')
+ const security=el(panel,'details','');el(security,'summary','Athena-Passwort festlegen oder ändern')
+ const box=el(security,'article','');el(box,'small','Nur für Athena. Mindestens 12 Zeichen. Verwende ein eigenes Passwort.')
+ function passwordField(caption){
+ const input=el(el(box,'label',caption),'input','')
+ input.type='password';input.autocomplete='new-password';input.style.cssText='display:block;border:1px solid #ccc;border-radius:10px;padding:12px;margin:6px 0 14px';return input
+ }
+ const first=passwordField('Neues Passwort'),second=passwordField('Passwort wiederholen'),feedbackPw=el(box,'p','');feedbackPw.setAttribute('role','status')
+ const savePw=btn(box,'Passwort speichern',async()=>{
+ if(role!=='manager'||!token)return
+ if(first.value.length<12){feedbackPw.textContent='Wähle mindestens 12 Zeichen.';return}
+ if(first.value!==second.value){feedbackPw.textContent='Die Passwörter stimmen nicht überein.';return}
+ savePw.disabled=true
+ try{
+ await api('/auth/v1/user',{password:first.value},'PUT')
+ feedbackPw.textContent='Gespeichert. Du kannst dich jetzt über den Verwaltungszugang mit deinem Athena-Passwort anmelden.'
+ }catch{feedbackPw.textContent='Speichern fehlgeschlagen. Melde dich über einen frischen Link an und wähle ein neues, sicheres Passwort.'}
+ finally{first.value=second.value='';savePw.disabled=false}
+ },true)
  btn(panel,'Zum Archiv',enter);btn(panel,'Aktualisieren',manage);btn(panel,'Abmelden',logout)
  let pick=el(panel,'input','');pick.type='file';pick.accept='.json';pick.setAttribute('aria-label','Athena-Archiv aktualisieren')
  let feedback=el(panel,'p','')
@@ -327,10 +365,10 @@ const admin=btn($('#tabs'),'Verwaltung',manage);admin.id='adminButton';admin.hid
 $('#logout').onclick=logout
 const demo=false,url='https://lfewxssccjjzbbozqxvh.supabase.co',key='sb_publishable_BK3RskU25xiT5q0645X96g_2vXesXiq'
 const configured=key.startsWith('sb_publishable_')&&!url.includes('PROJECT')
-async function api(path,body){
+async function api(path,body,method){
  let headers={apikey:key,'Content-Type':'application/json'}
  if(token)headers.Authorization='Bearer '+token
- let response=await fetch(url+path,{method:body?'POST':'GET',headers,body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error'})
+ let response=await fetch(url+path,{method:method||(body?'POST':'GET'),headers,body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error'})
  if(!response.ok){
  const detail=await response.json().catch(()=>({}))
  throw Object.assign(new Error('Anfrage fehlgeschlagen'),{status:response.status,code:detail?.code||detail?.error_code})
