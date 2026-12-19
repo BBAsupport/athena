@@ -270,6 +270,7 @@ function btn(parent,title,fn,primary=false){
 }
 function hideContent(){
  clearBoard()
+ $('#adminButton')?.remove()
  window.onhashchange=null;$('#archive').hidden=true;panel.hidden=true;panel.replaceChildren();gate.replaceChildren();list.replaceChildren();sub.replaceChildren();date.replaceChildren();notes=[];decks=[];role=''
 }
 function heading(step,title,intro){
@@ -279,13 +280,13 @@ function message(){let p=el(gate,'p','');p.setAttribute('role','status');return 
 function login(){
  window.scrollTo(0,0);hideContent();heading('01   /   Anmeldung','Willkommen bei Athena','Mitschriften und Anki-Decks für dein Studium. Beim ersten Anmelden wird dein Zugang nach der E-Mail-Bestätigung persönlich geprüft.')
  let label=el(gate,'label','E-Mail-Adresse'),mail=el(label,'input','')
- mail.type='email';mail.autocomplete='email';mail.required=true;mail.placeholder='…@student.hs-rm.de'
+ mail.type='email';mail.autocomplete='email';mail.required=true;mail.placeholder='Deine E-Mail-Adresse'
  if(demo){mail.value=request.address;mail.readOnly=true}
- let administration=false
+ let passwordMode=false
  const pwLabel=el(gate,'label','Athena-Passwort'),pw=el(pwLabel,'input','')
  pw.type='password';pw.autocomplete='current-password';pw.placeholder='Dein separates Athena-Passwort';pwLabel.hidden=true
  const direct=btn(gate,'Mit Passwort anmelden',async()=>{
- if(!administration||!mail.checkValidity()||!pw.value){msg.textContent='Gib deine Adminadresse und dein Athena-Passwort ein.';return}
+ if(!passwordMode||!mail.checkValidity()||!pw.value){msg.textContent='Gib deine E-Mail-Adresse und dein Athena-Passwort ein.';return}
  direct.disabled=send.disabled=mail.disabled=pw.disabled=true
  msg.textContent='Anmeldung läuft …'
  try{
@@ -298,31 +299,31 @@ function login(){
  finally{direct.disabled=send.disabled=mail.disabled=pw.disabled=false}
  },true)
  direct.hidden=true
- const hint=el(gate,'small','Beim ersten Mal oder wenn du dein Passwort vergessen hast, fordere einen Code an. Unter Verwaltung kannst du anschließend dein Athena-Passwort festlegen. Verwende hier kein Google-Passwort.')
+ const hint=el(gate,'small','Noch kein Athena-Passwort oder Passwort vergessen? Melde dich mit einem Einmalcode an.')
  hint.hidden=true
  pw.onkeydown=e=>{if(e.key==='Enter')direct.click()}
- if(!demo)btn(gate,'Verwaltungszugang',function(){
+ if(!demo)btn(gate,'Mit Passwort anmelden',function(){
  if(send.disabled)return
- administration=!administration;pw.value='';msg.textContent='';direct.hidden=pwLabel.hidden=hint.hidden=!administration;send.className=administration?'':'action';this.textContent=administration?'Zur studentischen Anmeldung':'Verwaltungszugang'
- mail.placeholder=administration?'Hinterlegte Adminadresse':'…@student.hs-rm.de';mail.value='';mail.focus()
+ passwordMode=!passwordMode;pw.value='';msg.textContent='';direct.hidden=pwLabel.hidden=hint.hidden=!passwordMode;send.hidden=passwordMode;this.textContent=passwordMode?'Mit Einmalcode anmelden':'Mit Passwort anmelden'
+ if(passwordMode&&mail.checkValidity())pw.focus();else mail.focus()
  })
  let msg=message()
  let send=btn(gate,demo?'Testcode anzeigen':'Anmeldecode anfordern',async()=>{
  const email=mail.value.trim().toLowerCase()
- if((!university.test(email)&&!administration)||!mail.checkValidity()){msg.textContent='Verwende deine Adresse mit der Endung @student.hs-rm.de.';return}
+ if(!mail.checkValidity()){msg.textContent='Gib eine gültige E-Mail-Adresse ein.';return}
  if(!configured){msg.textContent='Der Mailversand ist noch nicht eingerichtet.';return}
  msg.textContent='Anmeldecode wird angefordert …';direct.disabled=send.disabled=mail.disabled=true
- try{await api('/auth/v1/otp',{email,create_user:true});verify(email)}
+ try{await api('/auth/v1/otp',{email,create_user:university.test(email)});verify(email)}
  catch(e){
  msg.textContent=e.code==='over_email_send_rate_limit'?'Das stündliche E-Mail-Limit von Athena ist erreicht. Warte bis zu einer Stunde, bevor du einen neuen Link anforderst.':
  e.status===429?'Zu viele Anfragen. Warte bitte einige Minuten und nutze nur den neuesten Code.':
- e.code==='email_address_not_authorized'?'Der Mailversand ist für diese Adresse noch nicht freigeschaltet. Bitte informiere die Verwaltung.':
- e.status>=500?'Athena konnte die Anmeldemail nicht versenden. Bitte informiere die Verwaltung.':
+ e.code==='email_address_not_authorized'?'Der Mailversand ist für diese Adresse noch nicht freigeschaltet. Bitte versuche es später erneut.':
+ e.status>=500?'Athena konnte die Anmeldemail nicht versenden. Bitte versuche es später erneut.':
  !e.status?'Keine Verbindung zum Anmeldedienst. Bitte prüfe deine Internetverbindung.':
  'Versand fehlgeschlagen. Prüfe die Adresse oder versuche es später erneut.';direct.disabled=send.disabled=mail.disabled=false}
  },true)
- mail.onkeydown=e=>{if(e.key==='Enter'){if(administration)pw.focus();else send.click()}}
- el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Deine Adresse ist nur für die Zugangsverwaltung sichtbar. Die Freigabe bleibt bis zum Widerruf bestehen.')
+ mail.onkeydown=e=>{if(e.key==='Enter'){if(passwordMode)pw.focus();else send.click()}}
+ el(gate,'small',demo?'Simulation mit Testadresse. Es wird keine E-Mail verschickt.':'Verwende für die Registrierung deine Adresse mit der Endung @student.hs-rm.de. Die Freigabe bleibt bis zum Widerruf bestehen.')
 }
 function verify(email){
  heading('02   /   E-Mail bestätigen','Code eingeben','Wir haben einen Einmalcode an '+email+' angefordert. Lass diesen Tab offen und gib hier den neuesten Code ein. Prüfe auch den Spamordner.')
@@ -352,7 +353,8 @@ async function enter(){
  const content=await Promise.all([api('/rest/v1/lessons?select=day,subject,title,body,slide&order=day.desc,subject.asc'),api('/rest/v1/decks?select=subject,filename,total,payload&order=subject.asc')])
  if(!token)return
  ;[notes,decks]=content
- $('#adminButton').hidden=role!=='manager';start();return
+ if(role==='manager')btn($('#tabs'),'Verwaltung',manage).id='adminButton'
+ start();return
  }
  if(role==='pending')heading('03   /   Freigabe','Anfrage angekommen','Deine E-Mail-Adresse ist bestätigt. Nach der persönlichen Freigabe kannst du alle Mitschriften und Decks öffnen.'+(demo?' Teste oben die Verwaltung und gib die Testadresse frei.':''))
  else heading('03   /   Zugang','Kein Zugang','Für dieses Konto liegt keine gültige Freigabe vor.')
@@ -379,7 +381,7 @@ async function manage(){
  savePw.disabled=true
  try{
  await api('/auth/v1/user',{password:first.value},'PUT')
- feedbackPw.textContent='Gespeichert. Du kannst dich jetzt über den Verwaltungszugang mit deinem Athena-Passwort anmelden.'
+ feedbackPw.textContent='Gespeichert. Du kannst dich jetzt mit deiner E-Mail-Adresse und deinem Athena-Passwort anmelden.'
  }catch{feedbackPw.textContent='Speichern fehlgeschlagen. Melde dich mit einem neuen Code an und wähle ein neues, sicheres Passwort.'}
  finally{first.value=second.value='';savePw.disabled=false}
  },true)
@@ -418,7 +420,7 @@ async function logout(){
  if(!demo&&old){try{await fetch(url+'/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+old},redirect:'error',signal:AbortSignal.timeout(4000)})}catch{}}
  location.reload()
 }
-const admin=btn($('#tabs'),'Verwaltung',manage);admin.id='adminButton';admin.hidden=true
+
 $('#logout').onclick=logout
 const demo=false,url='https://lfewxssccjjzbbozqxvh.supabase.co',key='sb_publishable_BK3RskU25xiT5q0645X96g_2vXesXiq'
 const configured=key.startsWith('sb_publishable_')&&!url.includes('PROJECT')
