@@ -8,7 +8,8 @@ select{font:inherit;font-size:15px;padding:10px 15px;border:1px solid #d5cedf;ba
 #community select{width:auto}#community article,#compose{border-radius:18px;background:white;border:1px solid #e1dce9;padding:clamp(16px,3vw,26px);margin-bottom:14px;max-width:none}
 #compose{background:#f0ebfb}#compose h2,#community h3{margin:0 0 10px}#community small{display:block;letter-spacing:normal;font-weight:400}#community article p{white-space:pre-wrap;margin:8px 0 16px}#community .tag{border-radius:9px;padding:4px 10px;font-size:13px;font-weight:600}
 #community [role=status]{color:#684395;overflow-wrap:anywhere}#community [role=status]:empty{display:none}#community .tools .action{margin:0}#community .tools small{flex:1}#community .entry{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-@media(max-width:600px){#tabs{gap:10px 16px}#tabs a{font-size:14px}#community .tools input[type=search]{flex-basis:100%}#community .tools{gap:8px}#community button{font-size:13px}#community .tools select{max-width:100%}}</style>
+@media(max-width:600px){#tabs{gap:10px 16px}#tabs a{font-size:14px}#community .tools input[type=search]{flex-basis:100%}#community .tools{gap:8px}#community button{font-size:13px}#community .tools select{max-width:100%}}#studyNotice{background:#eeeaf6;padding:12px 16px;margin:12px 0;border-radius:14px;font-size:14px}#studyNotice label{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}#studyNotice input{width:18px;height:18px;flex:none;accent-color:#6648a3}#studyNotice small,.studyRow small{display:block;font:13px/1.5 system-ui;color:#595368;margin:5px 0}#studyNotice button{font-size:13px;padding:4px 8px}.studyControls{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.studyControls>*{flex:1 1 155px;min-width:0}.studyRow{border-top:1px solid #dedbe2;padding:12px 0;overflow-wrap:anywhere;font:15px/1.5 system-ui}
+</style>
 <main><header><b><i>✳</i> Athena</b><span>BWL &nbsp; / &nbsp; Lernbibliothek</span></header>
 <div id="demoBar" hidden></div><div id="gate"></div><div id="manage" hidden></div><div id="archive" hidden><div id="tabs"><a href="#archiv">Mitschriften</a><a href="#anki">Anki-Decks</a><a href="#community" id="communityTab">Community</a></div><section><div><h1>Was hatten wir<br><em>wann?</em></h1>
 <form role="search"><input type="search" aria-label="Thema oder Frage" placeholder="Was hatten wir am 2.12.?" autocomplete="off" maxlength="160"><button aria-label="Suchen">→</button></form></div>
@@ -58,7 +59,7 @@ function download(deck){
  const a=document.createElement('a')
  a.download=deck.filename
  a.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(deck.payload),c=>c.charCodeAt(0))],{type:'application/octet-stream'}))
- a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+ a.click();studyEvent(deck.subject,null);setTimeout(()=>URL.revokeObjectURL(a.href),10000)
 }
 function showDecks(chosen){
  list.replaceChildren()
@@ -83,8 +84,13 @@ function render(){
 
  if(!hits.length)el(list,'p','Kein Eintrag für diese Auswahl. Probiere einen anderen Tag oder ein einzelnes Stichwort.')
  for(const r of hits){
- let s=r.subject,id=r.day+'-'+s,d=el(list,'details','');d.id='notiz-'+id;d.open=hits.length===1
- let row=el(d,'summary','');el(row,'strong',icons[s]).style.setProperty('--tone',tones[s])
+ let s=r.subject,id=r.day+'-'+s,d=el(list,'details','');d.id='notiz-'+id;d.open=false
+ let row=el(d,'summary','')
+ row.addEventListener('click',e=>{
+ if(!e.isTrusted||d.open)return
+ requestAnimationFrame(()=>{if(d.open&&d.isConnected)studyEvent(s,r.day)})
+ })
+ el(row,'strong',icons[s]).style.setProperty('--tone',tones[s])
  let label=el(row,'span','');el(label,'small',subjects[s]+'   ·   '+fmt(r.day));label.append(r.title)
  let a=el(d,'article','')
  const parts=r.body.split('|').map(v=>v.split('~'))
@@ -223,7 +229,85 @@ sharePost.onclick=async()=>{
  finally{sharePost.disabled=$('#closePost').disabled=false}
 }
 
+let consent=false, writes=new Set()
+function studyNotice(){
+ $('#studyNotice')?.remove()
+ consent=false
+ if(role!=='approved'||demo)return
+ const box=el($('#archive'),'div','');box.id='studyNotice';$('#tabs').after(box)
+ const label=el(box,'label',''), check=el(label,'input','')
+ check.type='checkbox';check.autocomplete='off';check.checked=false
+ label.append(' Für diese Sitzung an der Nutzungsstatistik teilnehmen')
+ el(box,'small','Freiwillig. Wenn du zustimmst, sieht die Verwaltung 30 Tage lang deine Hochschuladresse, Uhrzeit und welche Mitschriften du aufklappst oder Deck-Downloads du startest. So lässt sich erkennen, wer welche Materialien nutzt. Ohne Zustimmung bleibt alles nutzbar. Häkchen entfernen beendet die Erfassung.')
+ check.onchange=()=>{consent=check.checked}
+ const clear=btn(box,'Meine Statistik löschen',async()=>{
+ if(!confirm('Deine bisherigen Statistikdaten löschen und Teilnahme beenden?'))return
+ check.checked=consent=false;check.disabled=clear.disabled=true
+ try{
+ await Promise.allSettled([...writes])
+ if(!await api('/rest/v1/rpc/study_forget',{}))throw Error()
+ status.textContent='Deine Statistik wurde gelöscht.'
+ }catch{status.textContent='Löschen fehlgeschlagen. Bitte erneut versuchen.'}
+ finally{check.disabled=clear.disabled=false}
+ })
+ const status=el(box,'small','');status.setAttribute('role','status')
+}
+function studyEvent(course,lesson){
+ if(!consent||role!=='approved'||!token||demo)return
+ const p=api('/rest/v1/rpc/study_event',{course,lesson,opted_in:true}).catch(()=>false)
+ writes.add(p);p.finally(()=>writes.delete(p))
+}
+function studyStats(){
+ const box=el(panel,'details','');box.id='studyStats'
+ el(box,'summary','Nutzungsstatistik')
+ const body=el(box,'article','')
+ el(body,'small','Letzte 30 Tage · Berliner Zeit · Nur freiwillige Teilnahme. Ein Öffnen belegt keine Lesedauer, ein Downloadstart keinen abgeschlossenen Download.')
+ const controls=el(body,'div','');controls.className='studyControls'
+ const filter=el(controls,'input','');filter.placeholder='E-Mail, Fach oder Titel';filter.setAttribute('aria-label',filter.placeholder)
+ const type=el(controls,'select','');type.setAttribute('aria-label','Aktion')
+ for(const t of ['Alle Aktionen','Mitschrift geöffnet','Download gestartet'])el(type,'option',t)
+ const refresh=btn(controls,'Aktualisieren',()=>loadStats())
+ const count=el(body,'p','');count.setAttribute('role','status')
+ const rows=el(body,'div','')
+ const more=btn(body,'Weitere anzeigen',()=>{limit+=50;draw()})
+ const clock=new Intl.DateTimeFormat('de-DE',{dateStyle:'medium',timeStyle:'medium',timeZone:'Europe/Berlin'})
+ let all=[],limit=50,loaded=false
+ function draw(){
+ rows.replaceChildren()
+ const hits=all.filter(r=>(!type.selectedIndex||type.selectedIndex===(r.lesson?1:2))&&norm([r.account,subjects[r.course],r.item,r.lesson?fmt(r.lesson):'',clock.format(new Date(r.at_time))].join(' ')).includes(norm(filter.value)))
+ const n=hits.filter(r=>r.lesson).length
+ count.textContent=hits.length?'Konten '+new Set(hits.map(r=>r.account)).size+' · Öffnungen '+n+' · Downloadstarts '+(hits.length-n):'Keine passenden Aktivitäten.'
+ for(const r of hits.slice(0,limit)){
+ const row=el(rows,'div','');row.className='studyRow'
+ el(row,'small',clock.format(new Date(r.at_time))+' · '+(r.lesson?'Mitschrift geöffnet':'Download gestartet'))
+ el(row,'b',r.account)
+ el(row,'div',subjects[r.course]+' · '+(r.lesson?fmt(r.lesson)+' · ':'')+r.item)
+ }
+ more.hidden=hits.length<=limit
+ }
+ async function loadStats(){
+ if(refresh.disabled)return
+ refresh.disabled=filter.disabled=type.disabled=more.hidden=true
+ all=[];limit=50;rows.replaceChildren();count.textContent='Statistik wird geladen …'
+ try{
+ let before_id=null
+ while(box.isConnected&&role==='manager'){
+ const part=await api('/rest/v1/rpc/study_report',{before_id})
+ all.push(...part)
+ if(part.length<200)break
+ before_id=part.at(-1).event_id
+ }
+ loaded=true;draw();filter.disabled=type.disabled=false
+ }catch{count.textContent='Statistik konnte nicht geladen werden. Bitte aktualisieren.'}
+ finally{refresh.disabled=false}
+ }
+ more.hidden=true
+ filter.oninput=type.onchange=()=>{limit=50;draw()}
+ box.ontoggle=()=>{if(box.open&&!loaded)loadStats()}
+}
+
 function start(){
+ studyNotice()
  sub.replaceChildren();date.replaceChildren();$('#manage').hidden=true;$('#archive').hidden=false;$('#gate').replaceChildren()
  el(sub,'option','Alle Fächer').value='';subjects.forEach((v,i)=>el(sub,'option',v).value=i)
  el(date,'option','Alle Tage').value='';for(let d of new Set(notes.map(r=>r.day)))el(date,'option',fmt(d)).value=d
@@ -366,7 +450,8 @@ async function manage(){
  if(role!=='manager')return
  window.scrollTo(0,0)
  $('#archive').hidden=true;gate.replaceChildren();panel.replaceChildren();panel.hidden=false;window.onhashchange=null
- el(panel,'h1','Zugänge verwalten')
+ el(panel,'h1','Verwaltung')
+ studyStats()
  const security=el(panel,'details','');el(security,'summary','Athena-Passwort festlegen oder ändern')
  const box=el(security,'article','');el(box,'small','Nur für Athena. Mindestens 12 Zeichen. Verwende ein eigenes Passwort.')
  function passwordField(caption){
